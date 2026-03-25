@@ -1,0 +1,1255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DealFlow — Tenant Rep CRM</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            surface: { DEFAULT: '#1e293b', hover: '#273449', border: '#334155' },
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: #0f172a; color: #f1f5f9; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; overflow: hidden; }
+    ::-webkit-scrollbar { width: 5px; height: 5px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 4px; }
+    .kanban-col { min-height: 200px; }
+    .deal-card { cursor: grab; transition: transform 0.1s, box-shadow 0.1s; }
+    .deal-card:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(0,0,0,0.4); }
+    .deal-card:active { cursor: grabbing; }
+    .drag-over { outline: 2px dashed #3b82f6; outline-offset: 4px; background: rgba(59,130,246,0.05); }
+    .modal-backdrop { background: rgba(0,0,0,0.7); backdrop-filter: blur(4px); }
+    input, textarea, select { background: #0f172a; color: #f1f5f9; border: 1px solid #334155; border-radius: 6px; padding: 8px 12px; width: 100%; font-size: 14px; outline: none; }
+    input:focus, textarea:focus, select:focus { border-color: #3b82f6; }
+    input::placeholder, textarea::placeholder { color: #64748b; }
+    label { font-size: 12px; color: #94a3b8; display: block; margin-bottom: 4px; }
+    .pill { display: inline-flex; align-items: center; padding: 2px 10px; border-radius: 9999px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+    @keyframes fadeIn { from { opacity:0; transform: translateY(8px); } to { opacity:1; transform: translateY(0); } }
+    @keyframes slideIn { from { opacity:0; transform: translateX(24px); } to { opacity:1; transform: translateX(0); } }
+    .fade-in { animation: fadeIn 0.2s ease; }
+    .slide-in { animation: slideIn 0.25s ease; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .spin { animation: spin 0.8s linear infinite; }
+  </style>
+</head>
+<body>
+<div id="root"><div style="display:flex;align-items:center;justify-content:center;height:100vh;color:#64748b;font-size:14px;">Loading DealFlow...</div></div>
+<script type="text/babel">
+
+// ─── CONSTANTS ──────────────────────────────────────────────────────────────
+const STAGES = [
+  { key: 'prospect',  label: 'Prospect',  color: '#64748b', bg: 'rgba(100,116,139,0.15)' },
+  { key: 'surveys',   label: 'Surveys',   color: '#3b82f6', bg: 'rgba(59,130,246,0.15)'  },
+  { key: 'proposals', label: 'Proposals', color: '#a855f7', bg: 'rgba(168,85,247,0.15)'  },
+  { key: 'executed',  label: 'Executed',  color: '#10b981', bg: 'rgba(16,185,129,0.15)'  },
+  { key: 'moved_in',  label: 'Moved In',  color: '#14b8a6', bg: 'rgba(20,184,166,0.15)'  },
+]
+const STAGE_MAP = Object.fromEntries(STAGES.map(s => [s.key, s]))
+
+const PRIORITY_COLORS = { high: '#ef4444', medium: '#f59e0b', low: '#22c55e' }
+const PRIORITY_BG = { high: 'rgba(239,68,68,0.15)', medium: 'rgba(245,158,11,0.15)', low: 'rgba(34,197,94,0.15)' }
+
+// ─── SAMPLE DATA ────────────────────────────────────────────────────────────
+const SAMPLE_CLIENTS = [
+  { id:'c1', name:'Sarah Chen',        company:'Dropbox',         email:'schen@dropbox.com',         phone:'(512) 555-0142', notes:'Decision maker. Prefers Domain area. Wants modern amenities.' },
+  { id:'c2', name:'Marcus Williams',   company:'ScaleAI',         email:'mwilliams@scale.com',        phone:'(512) 555-0287', notes:'Board approved up to $52/sf. Timeline is tight — Q3 deadline.' },
+  { id:'c3', name:'David Park',        company:'Austin Ventures', email:'dpark@austinventures.com',   phone:'(512) 555-0398', notes:'Lease executed. ROFR on adjacent suite expires Sept 2026.' },
+  { id:'c4', name:'Jennifer Rodriguez',company:'Cloudflare',      email:'jrodriguez@cloudflare.com',  phone:'(512) 555-0451', notes:'Very early stage. Secondary HQ exploration. Moving slowly.' },
+  { id:'c5', name:'Tom Bradley',       company:'RetailEdge',      email:'tbradley@retailedge.com',    phone:'(512) 555-0563', notes:'Settled in SoCo. Great referral source. Renewal in 2028.' },
+]
+
+const today = new Date()
+const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate()+n); return x.toISOString().slice(0,10) }
+const T = (n) => addDays(today, n)
+
+const SAMPLE_DEALS = [
+  {
+    id:'d1', clientId:'c1', propertyName:'Domain Tower — Suite 800',
+    stage:'surveys', priority:{ manual:'high' },
+    squareFeet:12000, rentPerSf:38, targetMoveDate:T(160),
+    leaseOptions:{
+      rofr:{ has:false, details:'', expiry:'' },
+      rofo:{ has:false, details:'', expiry:'' },
+      termination:{ has:false, windowDate:'', details:'' },
+      renewal:{ has:false, noticeDays:180, terms:'' },
+    },
+    followUp:{ cadenceDays:5, lastFollowUp:T(-5), nextFollowUp:T(0), status:'active' },
+    notes:"Toured 3/15. Client liked the views. Elevator wait times were a concern. Competing tenant also looking.",
+    createdAt:T(-43),
+  },
+  {
+    id:'d2', clientId:'c1', propertyName:'Arboretum Plaza — 2nd Floor',
+    stage:'surveys', priority:{ manual:'medium' },
+    squareFeet:10000, rentPerSf:35, targetMoveDate:T(160),
+    leaseOptions:{
+      rofr:{ has:false, details:'', expiry:'' },
+      rofo:{ has:false, details:'', expiry:'' },
+      termination:{ has:false, windowDate:'', details:'' },
+      renewal:{ has:false, noticeDays:180, terms:'' },
+    },
+    followUp:{ cadenceDays:5, lastFollowUp:T(-5), nextFollowUp:T(0), status:'active' },
+    notes:"Backup option. Less ideal location but better parking ratio (4/1000).",
+    createdAt:T(-43),
+  },
+  {
+    id:'d3', clientId:'c2', propertyName:'301 Congress Ave — Full Floor',
+    stage:'proposals', priority:{ manual:'high' },
+    squareFeet:25000, rentPerSf:52, targetMoveDate:T(112),
+    leaseOptions:{
+      rofr:{ has:true, details:'ROFR on adjacent 8th floor suite (6,200 sf)', expiry:T(365*5) },
+      rofo:{ has:false, details:'', expiry:'' },
+      termination:{ has:true, windowDate:T(365*3), details:'Year 3 termination right, 6 months notice, 3 months penalty' },
+      renewal:{ has:true, noticeDays:180, terms:'2×5 yr options at FMV, capped at 10% increase' },
+    },
+    followUp:{ cadenceDays:3, lastFollowUp:T(-2), nextFollowUp:T(1), status:'active' },
+    notes:"Landlord countered at $54. Pushing back at $52 with TI at $80/sf. Need to close before competing proposal lands.",
+    createdAt:T(-98),
+  },
+  {
+    id:'d4', clientId:'c3', propertyName:'200 W Cesar Chavez — Suite 1100',
+    stage:'executed', priority:{ manual:'medium' },
+    squareFeet:8500, rentPerSf:44, targetMoveDate:T(37),
+    leaseOptions:{
+      rofr:{ has:true, details:'ROFR on Suite 1150 (2,200 sf)', expiry:T(160) },
+      rofo:{ has:false, details:'', expiry:'' },
+      termination:{ has:false, windowDate:'', details:'' },
+      renewal:{ has:true, noticeDays:270, terms:'1×5 yr option at $48/sf' },
+    },
+    followUp:{ cadenceDays:14, lastFollowUp:T(-15), nextFollowUp:T(-1), status:'active' },
+    notes:"Lease signed Jan 8. Move-in May 1. ⚠️ ROFR on Suite 1150 expires Sept 1 — need to flag for client.",
+    createdAt:T(-196),
+  },
+  {
+    id:'d5', clientId:'c4', propertyName:'TBD — Downtown Austin',
+    stage:'prospect', priority:{ manual:'low' },
+    squareFeet:35000, rentPerSf:48, targetMoveDate:T(282),
+    leaseOptions:{
+      rofr:{ has:false, details:'', expiry:'' },
+      rofo:{ has:false, details:'', expiry:'' },
+      termination:{ has:false, windowDate:'', details:'' },
+      renewal:{ has:false, noticeDays:180, terms:'' },
+    },
+    followUp:{ cadenceDays:21, lastFollowUp:T(-24), nextFollowUp:T(-3), status:'active' },
+    notes:"Initial call done. Early research mode for Austin expansion. Check in monthly.",
+    createdAt:T(-63),
+  },
+  {
+    id:'d6', clientId:'c5', propertyName:'SoCo District — Suite 101',
+    stage:'moved_in', priority:{ manual:'low' },
+    squareFeet:6000, rentPerSf:32, targetMoveDate:T(-52),
+    leaseOptions:{
+      rofr:{ has:false, details:'', expiry:'' },
+      rofo:{ has:false, details:'', expiry:'' },
+      termination:{ has:false, windowDate:'', details:'' },
+      renewal:{ has:true, noticeDays:180, terms:'1×3 yr option at FMV, notice due Aug 2028' },
+    },
+    followUp:{ cadenceDays:90, lastFollowUp:T(-38), nextFollowUp:T(52), status:'active' },
+    notes:"Fully settled. Excellent referral source — sent ScaleAI lead. Renewal discussion starts 2028.",
+    createdAt:T(-266),
+  },
+]
+
+// ─── UTILS ──────────────────────────────────────────────────────────────────
+const fmt = {
+  date: d => d ? new Date(d+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}) : '—',
+  shortDate: d => d ? new Date(d+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric'}) : '—',
+  sf: n => n ? n.toLocaleString() + ' sf' : '—',
+  money: n => n ? '$' + n.toLocaleString() : '—',
+  rent: n => n ? '$' + n + '/sf' : '—',
+  annual: (sf,r) => sf && r ? '$' + (sf*r).toLocaleString() + '/yr' : '—',
+}
+
+function daysUntil(dateStr) {
+  if (!dateStr) return null
+  const diff = Math.round((new Date(dateStr+'T12:00:00') - new Date()) / 86400000)
+  return diff
+}
+
+function calcScore(deal) {
+  const days = daysUntil(deal.targetMoveDate) ?? 365
+  const urgency = Math.max(0, 40 - Math.min(40, (days / 365) * 40))
+  const annual = (deal.squareFeet||0) * (deal.rentPerSf||0)
+  const size = Math.min(40, (annual / 1200000) * 40)
+  const stageW = { prospect:4, surveys:10, proposals:18, executed:22, moved_in:6 }
+  return Math.round(urgency + size + (stageW[deal.stage]||0))
+}
+
+function isOverdue(deal) {
+  const d = daysUntil(deal.followUp?.nextFollowUp)
+  return d !== null && d <= 0
+}
+
+function isDueSoon(deal) {
+  const d = daysUntil(deal.followUp?.nextFollowUp)
+  return d !== null && d > 0 && d <= 3
+}
+
+function genId() { return Math.random().toString(36).slice(2,10) }
+
+// ─── HOOKS ──────────────────────────────────────────────────────────────────
+function useLocalStorage(key, init) {
+  const [val, setVal] = React.useState(() => {
+    try { const s = localStorage.getItem(key); return s ? JSON.parse(s) : init } catch { return init }
+  })
+  const set = React.useCallback(v => {
+    setVal(v)
+    try { localStorage.setItem(key, JSON.stringify(v)) } catch {}
+  }, [key])
+  return [val, set]
+}
+
+function useToast() {
+  const [toasts, setToasts] = React.useState([])
+  const add = React.useCallback((msg, type='success') => {
+    const id = genId()
+    setToasts(p => [...p, { id, msg, type }])
+    setTimeout(() => setToasts(p => p.filter(t => t.id !== id)), 3500)
+  }, [])
+  return { toasts, add }
+}
+
+// ─── ICONS ──────────────────────────────────────────────────────────────────
+const Ic = {
+  Dashboard: () => <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>,
+  Pipeline:  () => <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>,
+  Clients:   () => <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>,
+  Bell:      () => <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>,
+  Settings:  () => <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>,
+  Plus:      () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>,
+  X:         () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>,
+  Mail:      () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>,
+  Phone:     () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07A19.5 19.5 0 0 1 4.69 13 19.79 19.79 0 0 1 1.61 4.34 2 2 0 0 1 3.6 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L7.91 9.91a16 16 0 0 0 6.08 6.08l1.27-.89a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 17z"/></svg>,
+  Building:  () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="2" y="3" width="20" height="18"/><line x1="9" y1="21" x2="9" y2="3"/><line x1="15" y1="21" x2="15" y2="3"/><line x1="2" y1="9" x2="9" y2="9"/><line x1="2" y1="15" x2="9" y2="15"/><line x1="15" y1="9" x2="22" y2="9"/><line x1="15" y1="15" x2="22" y2="15"/></svg>,
+  Calendar:  () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>,
+  Star:      () => <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="12,2 15.09,8.26 22,9.27 17,14.14 18.18,21.02 12,17.77 5.82,21.02 7,14.14 2,9.27 8.91,8.26"/></svg>,
+  Sparkle:   () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M12 3L13.09 8.26L18 9L13.09 9.74L12 15L10.91 9.74L6 9L10.91 8.26L12 3Z"/><path d="M5 20l.91-2.09L8 17l-2.09-.91L5 14l-.91 2.09L2 17l2.09.91L5 20z"/><path d="M19 4l.5-1.5L21 2l-1.5-.5L19 0l-.5 1.5L17 2l1.5.5L19 4z"/></svg>,
+  Check:     () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><polyline points="20,6 9,17 4,12"/></svg>,
+  Edit:      () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>,
+  Trash:     () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><polyline points="3,6 5,6 21,6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>,
+  ArrowRight:() => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12,5 19,12 12,19"/></svg>,
+  Copy:      () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>,
+  Warning:   () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>,
+  Loader:    () => <svg className="spin" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><circle cx="12" cy="12" r="10" opacity=".25"/><path d="M12 2a10 10 0 0 1 10 10" strokeLinecap="round"/></svg>,
+}
+
+// ─── UI PRIMITIVES ───────────────────────────────────────────────────────────
+const Btn = ({ children, onClick, variant='primary', size='md', disabled, className='' }) => {
+  const base = 'inline-flex items-center gap-1.5 font-medium rounded-lg transition-all cursor-pointer border-0 outline-none'
+  const sizes = { sm:'px-3 py-1.5 text-xs', md:'px-4 py-2 text-sm', lg:'px-5 py-2.5 text-sm' }
+  const variants = {
+    primary: 'bg-blue-600 hover:bg-blue-500 text-white',
+    secondary: 'bg-slate-700 hover:bg-slate-600 text-slate-100',
+    ghost: 'bg-transparent hover:bg-slate-700 text-slate-400 hover:text-slate-100',
+    danger: 'bg-red-600 hover:bg-red-500 text-white',
+    success: 'bg-emerald-600 hover:bg-emerald-500 text-white',
+  }
+  return <button onClick={onClick} disabled={disabled} className={`${base} ${sizes[size]} ${variants[variant]} ${disabled?'opacity-50 cursor-not-allowed':''} ${className}`}>{children}</button>
+}
+
+const StagePill = ({ stageKey, size='sm' }) => {
+  const s = STAGE_MAP[stageKey]
+  if (!s) return null
+  const pad = size === 'xs' ? 'px-2 py-0.5 text-[10px]' : 'px-2.5 py-1 text-xs'
+  return <span className={`pill ${pad} font-semibold`} style={{ color: s.color, background: s.bg }}>{s.label}</span>
+}
+
+const PriorityPill = ({ level }) => {
+  const labels = { high:'HIGH', medium:'MED', low:'LOW' }
+  return <span className="pill px-2 py-0.5 text-[10px]" style={{ color: PRIORITY_COLORS[level], background: PRIORITY_BG[level] }}>
+    {labels[level] || 'MED'}
+  </span>
+}
+
+const ScoreBadge = ({ score }) => {
+  const color = score >= 60 ? '#ef4444' : score >= 35 ? '#f59e0b' : '#22c55e'
+  return <span className="text-[10px] font-bold px-1.5 py-0.5 rounded" style={{ color, background: `${color}22` }}>{score}</span>
+}
+
+const Field = ({ label, children }) => (
+  <div className="space-y-1">
+    <label>{label}</label>
+    {children}
+  </div>
+)
+
+// ─── MODAL WRAPPER ───────────────────────────────────────────────────────────
+function Modal({ children, onClose, width='max-w-2xl' }) {
+  React.useEffect(() => {
+    const h = e => e.key === 'Escape' && onClose()
+    document.addEventListener('keydown', h)
+    return () => document.removeEventListener('keydown', h)
+  }, [onClose])
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop" onClick={e => e.target === e.currentTarget && onClose()}>
+      <div className={`relative w-full ${width} bg-slate-900 rounded-xl border border-slate-700 shadow-2xl fade-in max-h-[90vh] flex flex-col`}>
+        {children}
+      </div>
+    </div>
+  )
+}
+
+// ─── TOAST ───────────────────────────────────────────────────────────────────
+function Toasts({ toasts }) {
+  const colors = { success:'bg-emerald-600', error:'bg-red-600', info:'bg-blue-600' }
+  return (
+    <div className="fixed bottom-6 right-6 z-[100] flex flex-col gap-2">
+      {toasts.map(t => (
+        <div key={t.id} className={`${colors[t.type]||colors.success} text-white text-sm px-4 py-2.5 rounded-lg shadow-xl fade-in flex items-center gap-2`}>
+          {t.type === 'success' && <Ic.Check />}
+          {t.type === 'error' && <Ic.Warning />}
+          {t.msg}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+// ─── SIDEBAR ─────────────────────────────────────────────────────────────────
+function Sidebar({ view, setView, overdueCount }) {
+  const nav = [
+    { id:'dashboard', label:'Dashboard', icon: Ic.Dashboard },
+    { id:'pipeline',  label:'Pipeline',  icon: Ic.Pipeline  },
+    { id:'clients',   label:'Clients',   icon: Ic.Clients   },
+    { id:'followups', label:'Follow-ups', icon: Ic.Bell, badge: overdueCount },
+    { id:'settings',  label:'Settings',  icon: Ic.Settings  },
+  ]
+  return (
+    <div className="w-56 flex-shrink-0 h-full bg-slate-900 border-r border-slate-800 flex flex-col">
+      <div className="px-5 py-5 border-b border-slate-800">
+        <div className="text-blue-400 font-bold text-lg tracking-tight">DealFlow</div>
+        <div className="text-slate-500 text-xs mt-0.5">Tenant Rep CRM</div>
+      </div>
+      <nav className="flex-1 px-3 py-4 space-y-0.5">
+        {nav.map(({ id, label, icon: Icon, badge }) => {
+          const active = view === id
+          return (
+            <button key={id} onClick={() => setView(id)}
+              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all text-left ${
+                active ? 'bg-blue-600 text-white' : 'text-slate-400 hover:bg-slate-800 hover:text-slate-100'
+              }`}
+            >
+              <Icon />
+              <span className="flex-1">{label}</span>
+              {badge > 0 && <span className="bg-red-500 text-white text-[10px] font-bold rounded-full w-5 h-5 flex items-center justify-center">{badge}</span>}
+            </button>
+          )
+        })}
+      </nav>
+      <div className="px-5 py-4 border-t border-slate-800">
+        <div className="text-xs text-slate-500">Ryan Arnold</div>
+        <div className="text-xs text-slate-600">JLL Austin</div>
+      </div>
+    </div>
+  )
+}
+
+// ─── DEAL CARD ───────────────────────────────────────────────────────────────
+function DealCard({ deal, client, onClick, onDragStart }) {
+  const score = calcScore(deal)
+  const du = daysUntil(deal.followUp?.nextFollowUp)
+  const overdue = du !== null && du <= 0
+  const dueSoon = du !== null && du > 0 && du <= 2
+  const moDate = daysUntil(deal.targetMoveDate)
+  return (
+    <div
+      className="deal-card bg-slate-800 hover:bg-slate-750 rounded-lg p-3 border border-slate-700 hover:border-slate-600 mb-2"
+      draggable
+      onDragStart={e => { e.dataTransfer.setData('dealId', deal.id); onDragStart && onDragStart(deal.id) }}
+      onClick={onClick}
+      style={{ borderLeft: `3px solid ${PRIORITY_COLORS[deal.priority?.manual] || '#64748b'}` }}
+    >
+      <div className="flex items-start justify-between gap-2 mb-2">
+        <div>
+          <div className="text-sm font-semibold text-slate-100 leading-tight">{client?.company || '—'}</div>
+          <div className="text-xs text-slate-400 mt-0.5 leading-tight">{deal.propertyName}</div>
+        </div>
+        <ScoreBadge score={score} />
+      </div>
+      <div className="flex items-center gap-2 flex-wrap">
+        <PriorityPill level={deal.priority?.manual} />
+        <span className="text-xs text-slate-400">{fmt.sf(deal.squareFeet)}</span>
+        {deal.squareFeet && deal.rentPerSf && <span className="text-xs text-slate-500">{fmt.annual(deal.squareFeet,deal.rentPerSf)}</span>}
+      </div>
+      {deal.targetMoveDate && (
+        <div className="mt-2 flex items-center gap-1 text-xs" style={{ color: moDate !== null && moDate < 90 ? '#f59e0b' : '#64748b' }}>
+          <Ic.Calendar />
+          <span>Target: {fmt.shortDate(deal.targetMoveDate)}</span>
+          {moDate !== null && moDate < 90 && <span className="text-amber-400">({moDate}d)</span>}
+        </div>
+      )}
+      {deal.followUp?.status === 'active' && (
+        <div className={`mt-1.5 flex items-center gap-1 text-xs rounded px-1.5 py-0.5 ${overdue ? 'text-red-400 bg-red-400/10' : dueSoon ? 'text-amber-400 bg-amber-400/10' : 'text-slate-500'}`}>
+          <Ic.Bell />
+          {overdue ? `Follow-up overdue (${Math.abs(du)}d ago)` : dueSoon ? `Follow-up in ${du}d` : `Next: ${fmt.shortDate(deal.followUp.nextFollowUp)}`}
+        </div>
+      )}
+      {(deal.leaseOptions?.rofr?.has || deal.leaseOptions?.termination?.has || deal.leaseOptions?.renewal?.has) && (
+        <div className="mt-1.5 flex gap-1 flex-wrap">
+          {deal.leaseOptions.rofr.has && <span className="text-[10px] bg-violet-900/50 text-violet-300 px-1.5 py-0.5 rounded">ROFR</span>}
+          {deal.leaseOptions.termination.has && <span className="text-[10px] bg-orange-900/50 text-orange-300 px-1.5 py-0.5 rounded">Term Option</span>}
+          {deal.leaseOptions.renewal.has && <span className="text-[10px] bg-blue-900/50 text-blue-300 px-1.5 py-0.5 rounded">Renewal</span>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ─── KANBAN COLUMN ────────────────────────────────────────────────────────────
+function KanbanColumn({ stage, deals, clients, onDealClick, onDrop }) {
+  const [over, setOver] = React.useState(false)
+  const s = STAGE_MAP[stage.key]
+  const annualTotal = deals.reduce((sum, d) => sum + (d.squareFeet||0)*(d.rentPerSf||0), 0)
+  return (
+    <div className="flex-shrink-0 w-72 flex flex-col h-full">
+      <div className="flex items-center justify-between px-1 mb-3">
+        <div className="flex items-center gap-2">
+          <span className="w-2 h-2 rounded-full" style={{ background: s.color }}></span>
+          <span className="text-sm font-semibold text-slate-200">{s.label}</span>
+          <span className="text-xs text-slate-500 bg-slate-800 rounded-full px-2 py-0.5">{deals.length}</span>
+        </div>
+        {annualTotal > 0 && <span className="text-xs text-slate-500">${(annualTotal/1000).toFixed(0)}k/yr</span>}
+      </div>
+      <div
+        className={`flex-1 overflow-y-auto px-1 pb-4 kanban-col rounded-lg transition-all ${over ? 'drag-over' : ''}`}
+        onDragOver={e => { e.preventDefault(); setOver(true) }}
+        onDragLeave={() => setOver(false)}
+        onDrop={e => { e.preventDefault(); setOver(false); const id = e.dataTransfer.getData('dealId'); if(id) onDrop(id, stage.key) }}
+      >
+        {deals.map(deal => {
+          const client = clients.find(c => c.id === deal.clientId)
+          return <DealCard key={deal.id} deal={deal} client={client} onClick={() => onDealClick(deal)} />
+        })}
+        {deals.length === 0 && (
+          <div className="text-center py-8 text-slate-600 text-sm border-2 border-dashed border-slate-800 rounded-lg">
+            Drop deals here
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+// ─── KANBAN BOARD ─────────────────────────────────────────────────────────────
+function KanbanView({ deals, clients, onDealClick, onMoveDeal, onNewDeal }) {
+  const [search, setSearch] = React.useState('')
+  const [filterPriority, setFilterPriority] = React.useState('all')
+  const filtered = deals.filter(d => {
+    const c = clients.find(x => x.id === d.clientId)
+    const q = search.toLowerCase()
+    const matchSearch = !q || (c?.company||'').toLowerCase().includes(q) || d.propertyName.toLowerCase().includes(q)
+    const matchPriority = filterPriority === 'all' || d.priority?.manual === filterPriority
+    return matchSearch && matchPriority
+  })
+  return (
+    <div className="flex flex-col h-full">
+      <div className="flex items-center gap-3 px-6 py-4 border-b border-slate-800 flex-shrink-0">
+        <h1 className="text-xl font-bold text-slate-100">Pipeline</h1>
+        <div className="flex-1" />
+        <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search deals…" className="w-48" style={{ padding:'6px 12px', fontSize:13 }} />
+        <select value={filterPriority} onChange={e => setFilterPriority(e.target.value)} style={{ width:'auto', padding:'6px 12px', fontSize:13 }}>
+          <option value="all">All Priority</option>
+          <option value="high">High</option>
+          <option value="medium">Medium</option>
+          <option value="low">Low</option>
+        </select>
+        <Btn onClick={onNewDeal}><Ic.Plus /> New Deal</Btn>
+      </div>
+      <div className="flex-1 overflow-x-auto px-6 py-5">
+        <div className="flex gap-5 h-full" style={{ minWidth: STAGES.length * 304 }}>
+          {STAGES.map(stage => (
+            <KanbanColumn
+              key={stage.key}
+              stage={stage}
+              deals={filtered.filter(d => d.stage === stage.key).sort((a,b) => calcScore(b)-calcScore(a))}
+              clients={clients}
+              onDealClick={onDealClick}
+              onDrop={(dealId, newStage) => onMoveDeal(dealId, newStage)}
+            />
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ─── DEAL DETAIL MODAL ────────────────────────────────────────────────────────
+function DealDetailModal({ deal: initialDeal, client, clients, onClose, onSave, onDelete, onAIDraft }) {
+  const [deal, setDeal] = React.useState(JSON.parse(JSON.stringify(initialDeal)))
+  const [tab, setTab] = React.useState('overview')
+  const score = calcScore(deal)
+  const du = daysUntil(deal.followUp?.nextFollowUp)
+  const overdue = du !== null && du <= 0
+
+  const upd = (path, val) => {
+    setDeal(prev => {
+      const next = JSON.parse(JSON.stringify(prev))
+      const keys = path.split('.')
+      let obj = next
+      for (let i=0; i<keys.length-1; i++) obj = obj[keys[i]]
+      obj[keys[keys.length-1]] = val
+      return next
+    })
+  }
+  const bumpFollowUp = () => {
+    const next = addDays(new Date().toISOString().slice(0,10), deal.followUp?.cadenceDays || 7)
+    upd('followUp.nextFollowUp', next)
+    upd('followUp.lastFollowUp', new Date().toISOString().slice(0,10))
+  }
+
+  const tabs = ['overview','lease options','follow-up','notes']
+  return (
+    <Modal onClose={onClose} width="max-w-2xl">
+      <div className="px-6 py-5 border-b border-slate-700 flex items-start justify-between flex-shrink-0">
+        <div>
+          <div className="flex items-center gap-2 mb-1">
+            <StagePill stageKey={deal.stage} />
+            <PriorityPill level={deal.priority?.manual} />
+            <ScoreBadge score={score} />
+          </div>
+          <h2 className="text-lg font-bold text-slate-100">{client?.company}</h2>
+          <div className="text-sm text-slate-400 mt-0.5">{deal.propertyName}</div>
+        </div>
+        <button onClick={onClose} className="text-slate-500 hover:text-slate-300 p-1"><Ic.X /></button>
+      </div>
+      <div className="flex gap-1 px-6 pt-3 flex-shrink-0 border-b border-slate-800">
+        {tabs.map(t => (
+          <button key={t} onClick={() => setTab(t)}
+            className={`px-3 py-2 text-xs font-medium capitalize rounded-t transition-colors ${tab===t ? 'text-blue-400 border-b-2 border-blue-400' : 'text-slate-500 hover:text-slate-300'}`}
+          >{t}</button>
+        ))}
+      </div>
+      <div className="flex-1 overflow-y-auto px-6 py-4">
+        {tab === 'overview' && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-4">
+              <Field label="Property Name">
+                <input value={deal.propertyName} onChange={e => upd('propertyName', e.target.value)} />
+              </Field>
+              <Field label="Stage">
+                <select value={deal.stage} onChange={e => upd('stage', e.target.value)}>
+                  {STAGES.map(s => <option key={s.key} value={s.key}>{s.label}</option>)}
+                </select>
+              </Field>
+              <Field label="Square Footage">
+                <input type="number" value={deal.squareFeet||''} onChange={e => upd('squareFeet', +e.target.value)} />
+              </Field>
+              <Field label="Rent/SF (Annual)">
+                <input type="number" value={deal.rentPerSf||''} onChange={e => upd('rentPerSf', +e.target.value)} />
+              </Field>
+              <Field label="Target Move Date">
+                <input type="date" value={deal.targetMoveDate||''} onChange={e => upd('targetMoveDate', e.target.value)} />
+              </Field>
+              <Field label="Priority">
+                <select value={deal.priority?.manual||'medium'} onChange={e => upd('priority.manual', e.target.value)}>
+                  <option value="high">High</option>
+                  <option value="medium">Medium</option>
+                  <option value="low">Low</option>
+                </select>
+              </Field>
+            </div>
+            <div className="bg-slate-800 rounded-lg p-4">
+              <div className="text-xs text-slate-400 mb-2 font-semibold uppercase tracking-wide">Deal Economics</div>
+              <div className="grid grid-cols-3 gap-3">
+                <div><div className="text-xs text-slate-500">Total SF</div><div className="text-sm font-semibold">{fmt.sf(deal.squareFeet)}</div></div>
+                <div><div className="text-xs text-slate-500">Annual Rent</div><div className="text-sm font-semibold">{fmt.annual(deal.squareFeet, deal.rentPerSf)}</div></div>
+                <div><div className="text-xs text-slate-500">Priority Score</div><div className="text-sm font-semibold">{score}/100</div></div>
+              </div>
+            </div>
+            <Field label="Client">
+              <select value={deal.clientId} onChange={e => upd('clientId', e.target.value)}>
+                {clients.map(c => <option key={c.id} value={c.id}>{c.company} — {c.name}</option>)}
+              </select>
+            </Field>
+          </div>
+        )}
+        {tab === 'lease options' && (
+          <div className="space-y-5">
+            {[
+              { key:'rofr', label:'Right of First Refusal (ROFR)' },
+              { key:'rofo', label:'Right of First Offer (ROFO)' },
+            ].map(({ key, label }) => (
+              <div key={key} className="bg-slate-800 rounded-lg p-4">
+                <div className="flex items-center gap-3 mb-3">
+                  <input type="checkbox" checked={deal.leaseOptions?.[key]?.has||false} onChange={e => upd(`leaseOptions.${key}.has`, e.target.checked)} className="w-4 h-4" style={{ width:16, height:16 }} />
+                  <span className="text-sm font-semibold text-slate-200">{label}</span>
+                </div>
+                {deal.leaseOptions?.[key]?.has && (
+                  <div className="space-y-3 mt-2">
+                    <Field label="Details"><input value={deal.leaseOptions[key].details||''} onChange={e => upd(`leaseOptions.${key}.details`, e.target.value)} placeholder="Space, terms, conditions..." /></Field>
+                    <Field label="Expiry Date"><input type="date" value={deal.leaseOptions[key].expiry||''} onChange={e => upd(`leaseOptions.${key}.expiry`, e.target.value)} /></Field>
+                  </div>
+                )}
+              </div>
+            ))}
+            <div className="bg-slate-800 rounded-lg p-4">
+              <div className="flex items-center gap-3 mb-3">
+                <input type="checkbox" checked={deal.leaseOptions?.termination?.has||false} onChange={e => upd('leaseOptions.termination.has', e.target.checked)} className="w-4 h-4" style={{ width:16, height:16 }} />
+                <span className="text-sm font-semibold text-slate-200">Termination Option</span>
+              </div>
+              {deal.leaseOptions?.termination?.has && (
+                <div className="space-y-3 mt-2">
+                  <Field label="Details"><input value={deal.leaseOptions.termination.details||''} onChange={e => upd('leaseOptions.termination.details', e.target.value)} placeholder="Notice required, penalty..." /></Field>
+                  <Field label="Termination Window Date"><input type="date" value={deal.leaseOptions.termination.windowDate||''} onChange={e => upd('leaseOptions.termination.windowDate', e.target.value)} /></Field>
+                </div>
+              )}
+            </div>
+            <div className="bg-slate-800 rounded-lg p-4">
+              <div className="flex items-center gap-3 mb-3">
+                <input type="checkbox" checked={deal.leaseOptions?.renewal?.has||false} onChange={e => upd('leaseOptions.renewal.has', e.target.checked)} className="w-4 h-4" style={{ width:16, height:16 }} />
+                <span className="text-sm font-semibold text-slate-200">Renewal Option</span>
+              </div>
+              {deal.leaseOptions?.renewal?.has && (
+                <div className="space-y-3 mt-2">
+                  <Field label="Terms"><input value={deal.leaseOptions.renewal.terms||''} onChange={e => upd('leaseOptions.renewal.terms', e.target.value)} placeholder="e.g. 2×5 yr at FMV..." /></Field>
+                  <Field label="Notice Required (days)"><input type="number" value={deal.leaseOptions.renewal.noticeDays||''} onChange={e => upd('leaseOptions.renewal.noticeDays', +e.target.value)} /></Field>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+        {tab === 'follow-up' && (
+          <div className="space-y-4">
+            <div className={`rounded-lg p-3 flex items-center gap-3 ${overdue ? 'bg-red-900/30 border border-red-700/50' : 'bg-slate-800'}`}>
+              <Ic.Bell />
+              <div>
+                <div className="text-sm font-medium text-slate-200">
+                  {overdue ? `⚠️ Follow-up overdue — ${Math.abs(du)} days ago` : `Next follow-up: ${fmt.date(deal.followUp?.nextFollowUp)}`}
+                </div>
+                <div className="text-xs text-slate-400">Last: {fmt.date(deal.followUp?.lastFollowUp)}</div>
+              </div>
+              <div className="ml-auto flex gap-2">
+                <Btn size="sm" variant="success" onClick={bumpFollowUp}><Ic.Check /> Mark Done</Btn>
+                <Btn size="sm" variant="secondary" onClick={() => onAIDraft(deal, client)}><Ic.Sparkle /> AI Draft</Btn>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-4">
+              <Field label="Follow-up Cadence (days)">
+                <input type="number" value={deal.followUp?.cadenceDays||7} onChange={e => upd('followUp.cadenceDays', +e.target.value)} />
+              </Field>
+              <Field label="Status">
+                <select value={deal.followUp?.status||'active'} onChange={e => upd('followUp.status', e.target.value)}>
+                  <option value="active">Active</option>
+                  <option value="paused">Paused</option>
+                </select>
+              </Field>
+              <Field label="Next Follow-up Date">
+                <input type="date" value={deal.followUp?.nextFollowUp||''} onChange={e => upd('followUp.nextFollowUp', e.target.value)} />
+              </Field>
+            </div>
+          </div>
+        )}
+        {tab === 'notes' && (
+          <Field label="Notes">
+            <textarea value={deal.notes||''} onChange={e => upd('notes', e.target.value)} rows={10} style={{ resize:'vertical' }} placeholder="Deal notes, context, next steps..." />
+          </Field>
+        )}
+      </div>
+      <div className="px-6 py-4 border-t border-slate-700 flex gap-3 flex-shrink-0">
+        <Btn variant="danger" size="sm" onClick={() => { if(confirm('Delete this deal?')) onDelete(deal.id) }}><Ic.Trash /> Delete</Btn>
+        <div className="flex-1" />
+        <Btn variant="secondary" onClick={onClose}>Cancel</Btn>
+        <Btn onClick={() => onSave(deal)}>Save Changes</Btn>
+      </div>
+    </Modal>
+  )
+}
+
+// ─── NEW DEAL MODAL ────────────────────────────────────────────────────────────
+function NewDealModal({ clients, defaultClientId, onClose, onSave }) {
+  const [form, setForm] = React.useState({
+    id: genId(), clientId: defaultClientId||clients[0]?.id||'', propertyName:'', stage:'prospect',
+    priority:{ manual:'medium' }, squareFeet:'', rentPerSf:'', targetMoveDate:'',
+    leaseOptions:{ rofr:{has:false,details:'',expiry:''}, rofo:{has:false,details:'',expiry:''}, termination:{has:false,windowDate:'',details:''}, renewal:{has:false,noticeDays:180,terms:''} },
+    followUp:{ cadenceDays:7, lastFollowUp:'', nextFollowUp:T(7), status:'active' },
+    notes:'', createdAt: new Date().toISOString().slice(0,10),
+  })
+  const upd = (k, v) => setForm(p => ({ ...p, [k]: v }))
+  return (
+    <Modal onClose={onClose} width="max-w-lg">
+      <div className="px-6 py-5 border-b border-slate-700 flex items-center justify-between flex-shrink-0">
+        <h2 className="text-lg font-bold text-slate-100">New Deal</h2>
+        <button onClick={onClose} className="text-slate-500 hover:text-slate-300"><Ic.X /></button>
+      </div>
+      <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
+        <Field label="Client">
+          <select value={form.clientId} onChange={e => upd('clientId', e.target.value)}>
+            {clients.map(c => <option key={c.id} value={c.id}>{c.company} — {c.name}</option>)}
+          </select>
+        </Field>
+        <Field label="Property / Deal Name">
+          <input value={form.propertyName} onChange={e => upd('propertyName', e.target.value)} placeholder="e.g. 301 Congress Ave — Suite 800" />
+        </Field>
+        <div className="grid grid-cols-2 gap-4">
+          <Field label="Stage">
+            <select value={form.stage} onChange={e => upd('stage', e.target.value)}>
+              {STAGES.map(s => <option key={s.key} value={s.key}>{s.label}</option>)}
+            </select>
+          </Field>
+          <Field label="Priority">
+            <select value={form.priority.manual} onChange={e => upd('priority', { manual: e.target.value })}>
+              <option value="high">High</option>
+              <option value="medium">Medium</option>
+              <option value="low">Low</option>
+            </select>
+          </Field>
+          <Field label="Square Footage">
+            <input type="number" value={form.squareFeet} onChange={e => upd('squareFeet', +e.target.value)} placeholder="10000" />
+          </Field>
+          <Field label="Rent/SF (Annual)">
+            <input type="number" value={form.rentPerSf} onChange={e => upd('rentPerSf', +e.target.value)} placeholder="45" />
+          </Field>
+          <Field label="Target Move Date">
+            <input type="date" value={form.targetMoveDate} onChange={e => upd('targetMoveDate', e.target.value)} />
+          </Field>
+          <Field label="Follow-up Every (days)">
+            <input type="number" value={form.followUp.cadenceDays} onChange={e => upd('followUp', {...form.followUp, cadenceDays:+e.target.value, nextFollowUp:T(+e.target.value)})} />
+          </Field>
+        </div>
+        <Field label="Notes">
+          <textarea value={form.notes} onChange={e => upd('notes', e.target.value)} rows={3} placeholder="Initial notes..." />
+        </Field>
+      </div>
+      <div className="px-6 py-4 border-t border-slate-700 flex justify-end gap-3 flex-shrink-0">
+        <Btn variant="secondary" onClick={onClose}>Cancel</Btn>
+        <Btn onClick={() => form.clientId && form.propertyName ? onSave(form) : null} disabled={!form.clientId || !form.propertyName}>Create Deal</Btn>
+      </div>
+    </Modal>
+  )
+}
+
+// ─── NEW CLIENT MODAL ─────────────────────────────────────────────────────────
+function NewClientModal({ onClose, onSave }) {
+  const [form, setForm] = React.useState({ id:genId(), name:'', company:'', email:'', phone:'', notes:'', createdAt:new Date().toISOString().slice(0,10) })
+  const upd = (k,v) => setForm(p => ({...p,[k]:v}))
+  return (
+    <Modal onClose={onClose} width="max-w-md">
+      <div className="px-6 py-5 border-b border-slate-700 flex items-center justify-between flex-shrink-0">
+        <h2 className="text-lg font-bold">New Client</h2>
+        <button onClick={onClose} className="text-slate-500 hover:text-slate-300"><Ic.X /></button>
+      </div>
+      <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
+        <div className="grid grid-cols-2 gap-4">
+          <Field label="Contact Name"><input value={form.name} onChange={e=>upd('name',e.target.value)} placeholder="Jane Smith" /></Field>
+          <Field label="Company"><input value={form.company} onChange={e=>upd('company',e.target.value)} placeholder="Acme Corp" /></Field>
+          <Field label="Email"><input type="email" value={form.email} onChange={e=>upd('email',e.target.value)} placeholder="jane@acme.com" /></Field>
+          <Field label="Phone"><input value={form.phone} onChange={e=>upd('phone',e.target.value)} placeholder="(512) 555-0100" /></Field>
+        </div>
+        <Field label="Notes"><textarea value={form.notes} onChange={e=>upd('notes',e.target.value)} rows={3} placeholder="Background, requirements, referral source..." /></Field>
+      </div>
+      <div className="px-6 py-4 border-t border-slate-700 flex justify-end gap-3 flex-shrink-0">
+        <Btn variant="secondary" onClick={onClose}>Cancel</Btn>
+        <Btn onClick={() => form.name && form.company ? onSave(form) : null} disabled={!form.name || !form.company}>Add Client</Btn>
+      </div>
+    </Modal>
+  )
+}
+
+// ─── AI DRAFT MODAL ───────────────────────────────────────────────────────────
+const STAGE_TEMPLATES = {
+  prospect: (deal, client) => ({
+    subject: `Austin Office Search — Checking In`,
+    body: `Hi ${client?.name?.split(' ')[0] || 'there'},\n\nWanted to touch base on the Austin office search. The market's moving fast right now and I've been tracking a few opportunities that could be a strong fit for what you described.\n\nWould you have 15 minutes this week to reconnect? Happy to pull together a quick market snapshot before we chat.\n\nBest,\nRyan Arnold\nJLL Tenant Rep | Austin\n(512) 555-0100`,
+  }),
+  surveys: (deal, client) => ({
+    subject: `Following Up — ${deal.propertyName}`,
+    body: `Hi ${client?.name?.split(' ')[0] || 'there'},\n\nFollowing up after our tour at ${deal.propertyName}. Based on your feedback, I think this space hits your key requirements around size (${fmt.sf(deal.squareFeet)}) and location.\n\nI'm also seeing at least one competing tenant eyeing similar product in that submarket, so worth discussing timing. Can we connect briefly to talk next steps?\n\nBest,\nRyan Arnold\nJLL Tenant Rep | Austin`,
+  }),
+  proposals: (deal, client) => ({
+    subject: `${deal.propertyName} — Proposal Update`,
+    body: `Hi ${client?.name?.split(' ')[0] || 'there'},\n\nFollowing up on the proposal at ${deal.propertyName}. I've been working the landlord on the economics and I believe we have room to push the terms further in your favor.\n\nGiven your target move-in of ${fmt.date(deal.targetMoveDate)}, our window to negotiate is narrowing. Happy to walk you through where things stand — any time this week work?\n\nBest,\nRyan Arnold\nJLL Tenant Rep | Austin`,
+  }),
+  executed: (deal, client) => ({
+    subject: `${deal.propertyName} — Move-In Update`,
+    body: `Hi ${client?.name?.split(' ')[0] || 'there'},\n\nChecking in as we head toward your move-in on ${fmt.date(deal.targetMoveDate)}. Wanted to make sure everything is on track on your end — furniture, IT, any landlord punch list items.\n\nAlso flagging that your ROFR${deal.leaseOptions?.rofr?.has ? ` on ${deal.leaseOptions.rofr.details}` : ''} is worth keeping on your radar. Happy to chat through any open items.\n\nBest,\nRyan Arnold\nJLL Tenant Rep | Austin`,
+  }),
+  moved_in: (deal, client) => ({
+    subject: `Settling In at ${deal.propertyName}?`,
+    body: `Hi ${client?.name?.split(' ')[0] || 'there'},\n\nHope you're getting settled in at ${deal.propertyName}! Just checking in to make sure everything went smoothly.\n\nIf anything comes up with the space or landlord, don't hesitate to reach out. And if you know anyone else navigating an office search, I'd love an intro.\n\nBest,\nRyan Arnold\nJLL Tenant Rep | Austin`,
+  }),
+}
+
+function AIDraftModal({ deal, client, apiKey, onClose, onCopy }) {
+  const [loading, setLoading] = React.useState(true)
+  const [draft, setDraft] = React.useState(null)
+  const [copied, setCopied] = React.useState(false)
+
+  React.useEffect(() => {
+    const generate = async () => {
+      if (apiKey) {
+        try {
+          const prompt = `You are Ryan Arnold, a tenant rep commercial real estate broker at JLL in Austin, TX. Write a concise, warm, professional follow-up email to ${client?.name} at ${client?.company}.
+Deal context: ${deal.propertyName}, ${fmt.sf(deal.squareFeet)}, stage: ${STAGE_MAP[deal.stage]?.label}, target move: ${fmt.date(deal.targetMoveDate)}.
+Notes: ${deal.notes || 'None'}.
+Write in first person. Keep it under 150 words. Return JSON: {"subject":"...","body":"..."}. No markdown.`
+          const res = await fetch('https://api.anthropic.com/v1/messages', {
+            method:'POST',
+            headers:{ 'Content-Type':'application/json','x-api-key':apiKey,'anthropic-version':'2023-06-01' },
+            body: JSON.stringify({ model:'claude-haiku-4-5-20251001', max_tokens:400, messages:[{ role:'user', content:prompt }] })
+          })
+          const data = await res.json()
+          const text = data.content?.[0]?.text || ''
+          const parsed = JSON.parse(text.replace(/```json\n?|\n?```/g,'').trim())
+          setDraft(parsed)
+          return
+        } catch(e) {}
+      }
+      // Fallback templates
+      await new Promise(r => setTimeout(r, 1200))
+      const tmpl = STAGE_TEMPLATES[deal.stage]
+      setDraft(tmpl ? tmpl(deal, client) : { subject:'Follow-up', body:'Hi,\n\nJust checking in!\n\nBest,\nRyan' })
+    }
+    generate().finally(() => setLoading(false))
+  }, [])
+
+  const copy = () => {
+    if (!draft) return
+    navigator.clipboard.writeText(`Subject: ${draft.subject}\n\n${draft.body}`).then(() => {
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+      onCopy && onCopy()
+    })
+  }
+  const openOutlook = () => {
+    if (!draft) return
+    const to = client?.email || ''
+    const url = `mailto:${to}?subject=${encodeURIComponent(draft.subject)}&body=${encodeURIComponent(draft.body)}`
+    window.open(url)
+  }
+
+  return (
+    <Modal onClose={onClose} width="max-w-xl">
+      <div className="px-6 py-5 border-b border-slate-700 flex items-center justify-between flex-shrink-0">
+        <div className="flex items-center gap-2">
+          <Ic.Sparkle />
+          <h2 className="text-base font-bold">AI Draft — {client?.company}</h2>
+        </div>
+        <button onClick={onClose} className="text-slate-500 hover:text-slate-300"><Ic.X /></button>
+      </div>
+      <div className="flex-1 overflow-y-auto px-6 py-4">
+        {loading ? (
+          <div className="flex items-center justify-center gap-3 py-12 text-slate-400">
+            <Ic.Loader /> Drafting email...
+          </div>
+        ) : draft ? (
+          <div className="space-y-3">
+            <div>
+              <div className="text-xs text-slate-400 mb-1">Subject</div>
+              <div className="bg-slate-800 rounded-lg px-3 py-2 text-sm font-medium">{draft.subject}</div>
+            </div>
+            <div>
+              <div className="text-xs text-slate-400 mb-1">Body</div>
+              <div className="bg-slate-800 rounded-lg px-3 py-3 text-sm text-slate-200 whitespace-pre-wrap leading-relaxed">{draft.body}</div>
+            </div>
+            {!apiKey && <div className="text-xs text-slate-500 bg-slate-800 rounded p-2">💡 Add your Claude API key in Settings for personalized AI-generated drafts.</div>}
+          </div>
+        ) : <div className="text-slate-500 py-8 text-center text-sm">Could not generate draft.</div>}
+      </div>
+      <div className="px-6 py-4 border-t border-slate-700 flex gap-3 justify-end flex-shrink-0">
+        <Btn variant="secondary" onClick={onClose}>Close</Btn>
+        {draft && <>
+          <Btn variant="secondary" onClick={copy}>{copied ? <><Ic.Check /> Copied!</> : <><Ic.Copy /> Copy</>}</Btn>
+          <Btn onClick={openOutlook}><Ic.Mail /> Open in Outlook</Btn>
+        </>}
+      </div>
+    </Modal>
+  )
+}
+
+// ─── CLIENT DETAIL MODAL ──────────────────────────────────────────────────────
+function ClientDetailModal({ client: init, deals, onClose, onSave, onDealClick, onNewDeal }) {
+  const [client, setClient] = React.useState({...init})
+  const clientDeals = deals.filter(d => d.clientId === init.id)
+  const upd = (k,v) => setClient(p => ({...p,[k]:v}))
+  return (
+    <Modal onClose={onClose} width="max-w-2xl">
+      <div className="px-6 py-5 border-b border-slate-700 flex items-start justify-between flex-shrink-0">
+        <div>
+          <h2 className="text-lg font-bold">{client.company}</h2>
+          <div className="text-sm text-slate-400">{client.name}</div>
+        </div>
+        <button onClick={onClose} className="text-slate-500 hover:text-slate-300"><Ic.X /></button>
+      </div>
+      <div className="flex-1 overflow-y-auto px-6 py-4 space-y-5">
+        <div className="grid grid-cols-2 gap-4">
+          <Field label="Contact Name"><input value={client.name} onChange={e=>upd('name',e.target.value)} /></Field>
+          <Field label="Company"><input value={client.company} onChange={e=>upd('company',e.target.value)} /></Field>
+          <Field label="Email"><input value={client.email} onChange={e=>upd('email',e.target.value)} /></Field>
+          <Field label="Phone"><input value={client.phone} onChange={e=>upd('phone',e.target.value)} /></Field>
+        </div>
+        <Field label="Notes"><textarea value={client.notes} onChange={e=>upd('notes',e.target.value)} rows={3} /></Field>
+        <div>
+          <div className="flex items-center justify-between mb-3">
+            <div className="text-sm font-semibold text-slate-200">Deals ({clientDeals.length})</div>
+            <Btn size="sm" onClick={() => onNewDeal(client.id)}><Ic.Plus /> New Deal</Btn>
+          </div>
+          {clientDeals.length === 0 && <div className="text-slate-500 text-sm py-4 text-center border border-dashed border-slate-700 rounded-lg">No deals yet</div>}
+          {clientDeals.map(deal => (
+            <div key={deal.id} onClick={() => onDealClick(deal)}
+              className="flex items-center gap-3 p-3 bg-slate-800 hover:bg-slate-700 rounded-lg cursor-pointer mb-2 transition-colors">
+              <div className="flex-1">
+                <div className="text-sm font-medium">{deal.propertyName}</div>
+                <div className="flex items-center gap-2 mt-1">
+                  <StagePill stageKey={deal.stage} size="xs" />
+                  <span className="text-xs text-slate-400">{fmt.sf(deal.squareFeet)}</span>
+                  {deal.leaseOptions?.rofr?.has && <span className="text-[10px] bg-violet-900/50 text-violet-300 px-1.5 py-0.5 rounded">ROFR</span>}
+                  {deal.leaseOptions?.renewal?.has && <span className="text-[10px] bg-blue-900/50 text-blue-300 px-1.5 py-0.5 rounded">Renewal</span>}
+                </div>
+              </div>
+              <Ic.ArrowRight />
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="px-6 py-4 border-t border-slate-700 flex justify-end gap-3 flex-shrink-0">
+        <Btn variant="secondary" onClick={onClose}>Cancel</Btn>
+        <Btn onClick={() => onSave(client)}>Save</Btn>
+      </div>
+    </Modal>
+  )
+}
+
+// ─── CLIENTS VIEW ─────────────────────────────────────────────────────────────
+function ClientsView({ clients, deals, onClientClick, onNewClient }) {
+  const [search, setSearch] = React.useState('')
+  const filtered = clients.filter(c => !search || c.company.toLowerCase().includes(search.toLowerCase()) || c.name.toLowerCase().includes(search.toLowerCase()))
+  return (
+    <div className="flex flex-col h-full">
+      <div className="flex items-center gap-3 px-6 py-4 border-b border-slate-800 flex-shrink-0">
+        <h1 className="text-xl font-bold">Clients</h1>
+        <div className="flex-1" />
+        <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search clients…" className="w-48" style={{ padding:'6px 12px', fontSize:13 }} />
+        <Btn onClick={onNewClient}><Ic.Plus /> New Client</Btn>
+      </div>
+      <div className="flex-1 overflow-y-auto px-6 py-5">
+        <div className="grid grid-cols-2 xl:grid-cols-3 gap-4">
+          {filtered.map(client => {
+            const clientDeals = deals.filter(d => d.clientId === client.id)
+            const activeDeals = clientDeals.filter(d => d.stage !== 'moved_in')
+            const totalSf = clientDeals.reduce((s,d) => s + (d.squareFeet||0), 0)
+            const overdueDeal = clientDeals.find(d => isOverdue(d))
+            return (
+              <div key={client.id} onClick={() => onClientClick(client)}
+                className="bg-slate-800 hover:bg-slate-700 border border-slate-700 hover:border-slate-500 rounded-xl p-4 cursor-pointer transition-all">
+                <div className="flex items-start justify-between mb-3">
+                  <div>
+                    <div className="text-sm font-bold text-slate-100">{client.company}</div>
+                    <div className="text-xs text-slate-400 mt-0.5">{client.name}</div>
+                  </div>
+                  {overdueDeal && <span className="text-red-400"><Ic.Warning /></span>}
+                </div>
+                <div className="flex gap-2 flex-wrap mb-3">
+                  {clientDeals.map(d => <StagePill key={d.id} stageKey={d.stage} size="xs" />)}
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="text-xs"><div className="text-slate-500">Active Deals</div><div className="font-semibold mt-0.5">{activeDeals.length}</div></div>
+                  <div className="text-xs"><div className="text-slate-500">Total SF</div><div className="font-semibold mt-0.5">{totalSf ? totalSf.toLocaleString() : '—'}</div></div>
+                </div>
+                <div className="mt-3 flex items-center gap-2 text-xs text-slate-500">
+                  <Ic.Mail /> {client.email}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+        {filtered.length === 0 && <div className="text-center text-slate-500 py-20">No clients found</div>}
+      </div>
+    </div>
+  )
+}
+
+// ─── FOLLOW-UPS VIEW ──────────────────────────────────────────────────────────
+function FollowUpsView({ deals, clients, onDealClick, onAIDraft, onMarkDone }) {
+  const active = deals
+    .filter(d => d.followUp?.status === 'active' && d.stage !== 'moved_in')
+    .sort((a,b) => new Date(a.followUp?.nextFollowUp) - new Date(b.followUp?.nextFollowUp))
+  const groups = {
+    overdue: active.filter(d => daysUntil(d.followUp?.nextFollowUp) < 0),
+    today: active.filter(d => daysUntil(d.followUp?.nextFollowUp) === 0),
+    soon: active.filter(d => { const n = daysUntil(d.followUp?.nextFollowUp); return n > 0 && n <= 7 }),
+    later: active.filter(d => daysUntil(d.followUp?.nextFollowUp) > 7),
+  }
+  const renderGroup = (label, items, accent) => items.length === 0 ? null : (
+    <div className="mb-6">
+      <div className="text-xs font-semibold uppercase tracking-wider mb-3" style={{ color: accent }}>{label} ({items.length})</div>
+      {items.map(deal => {
+        const client = clients.find(c => c.id === deal.clientId)
+        const du = daysUntil(deal.followUp?.nextFollowUp)
+        return (
+          <div key={deal.id} className="flex items-center gap-4 p-4 bg-slate-800 hover:bg-slate-750 rounded-xl mb-2 border border-slate-700 transition-colors">
+            <div className="flex-1 cursor-pointer" onClick={() => onDealClick(deal)}>
+              <div className="flex items-center gap-2 mb-1">
+                <span className="text-sm font-semibold">{client?.company}</span>
+                <StagePill stageKey={deal.stage} size="xs" />
+              </div>
+              <div className="text-xs text-slate-400">{deal.propertyName} · {fmt.sf(deal.squareFeet)}</div>
+              <div className="text-xs mt-1" style={{ color: accent }}>
+                {du < 0 ? `${Math.abs(du)}d overdue` : du === 0 ? 'Due today' : `Due in ${du}d`} · Every {deal.followUp.cadenceDays}d
+              </div>
+            </div>
+            <div className="flex gap-2 flex-shrink-0">
+              <Btn size="sm" variant="secondary" onClick={() => onAIDraft(deal, client)}><Ic.Sparkle /> Draft</Btn>
+              <Btn size="sm" variant="success" onClick={() => onMarkDone(deal.id)}><Ic.Check /> Done</Btn>
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
+  return (
+    <div className="flex flex-col h-full">
+      <div className="flex items-center gap-3 px-6 py-4 border-b border-slate-800 flex-shrink-0">
+        <h1 className="text-xl font-bold">Follow-ups</h1>
+        <span className="text-xs bg-red-600 text-white rounded-full px-2 py-0.5 font-bold">{groups.overdue.length + groups.today.length}</span>
+      </div>
+      <div className="flex-1 overflow-y-auto px-6 py-5">
+        {renderGroup('Overdue', groups.overdue, '#ef4444')}
+        {renderGroup('Due Today', groups.today, '#f59e0b')}
+        {renderGroup('This Week', groups.soon, '#3b82f6')}
+        {renderGroup('Later', groups.later, '#64748b')}
+        {active.length === 0 && <div className="text-center text-slate-500 py-20">All caught up! 🎉</div>}
+      </div>
+    </div>
+  )
+}
+
+// ─── DASHBOARD VIEW ───────────────────────────────────────────────────────────
+function DashboardView({ deals, clients, onDealClick, onAIDraft, onMarkDone }) {
+  const overdue = deals.filter(d => isOverdue(d) && d.followUp?.status === 'active')
+  const upcoming = deals.filter(d => {
+    const n = daysUntil(d.targetMoveDate)
+    return n !== null && n >= 0 && n <= 90 && d.stage !== 'moved_in'
+  }).sort((a,b) => daysUntil(a.targetMoveDate) - daysUntil(b.targetMoveDate))
+  const highScore = deals.filter(d => d.stage !== 'moved_in').sort((a,b) => calcScore(b) - calcScore(a)).slice(0,5)
+  const leaseAlerts = deals.filter(d => {
+    const rofr = d.leaseOptions?.rofr?.has && daysUntil(d.leaseOptions.rofr.expiry) !== null && daysUntil(d.leaseOptions.rofr.expiry) <= 180
+    const renewal = d.leaseOptions?.renewal?.has && daysUntil(d.targetMoveDate) !== null
+    return rofr || renewal
+  })
+  const hour = new Date().getHours()
+  const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening'
+  return (
+    <div className="flex flex-col h-full">
+      <div className="px-6 py-4 border-b border-slate-800 flex-shrink-0">
+        <div className="text-xl font-bold">{greeting}, Ryan 👋</div>
+        <div className="text-sm text-slate-400">{new Date().toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'})}</div>
+      </div>
+      <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
+        {/* Stats */}
+        <div className="grid grid-cols-4 gap-4">
+          {[
+            { label:'Active Deals', val: deals.filter(d=>d.stage!=='moved_in').length, color:'#3b82f6' },
+            { label:'Follow-ups Due', val: overdue.length, color: overdue.length ? '#ef4444' : '#22c55e' },
+            { label:'Closing in 90d', val: upcoming.length, color:'#f59e0b' },
+            { label:'Total Pipeline', val:'$' + (deals.filter(d=>d.stage!=='moved_in').reduce((s,d)=>s+(d.squareFeet||0)*(d.rentPerSf||0),0)/1000).toFixed(0)+'k', color:'#10b981' },
+          ].map(s => (
+            <div key={s.label} className="bg-slate-800 rounded-xl p-4 border border-slate-700">
+              <div className="text-xs text-slate-400 mb-1">{s.label}</div>
+              <div className="text-2xl font-bold" style={{ color: s.color }}>{s.val}</div>
+            </div>
+          ))}
+        </div>
+        {/* Overdue Follow-ups */}
+        {overdue.length > 0 && (
+          <div>
+            <div className="text-sm font-semibold text-red-400 mb-3 flex items-center gap-2"><Ic.Warning /> Overdue Follow-ups</div>
+            {overdue.slice(0,4).map(deal => {
+              const client = clients.find(c=>c.id===deal.clientId)
+              return (
+                <div key={deal.id} className="flex items-center gap-3 p-3 bg-red-900/20 border border-red-700/30 rounded-lg mb-2 cursor-pointer hover:bg-red-900/30" onClick={() => onDealClick(deal)}>
+                  <div className="flex-1">
+                    <div className="text-sm font-medium">{client?.company} <span className="text-slate-400">·</span> <span className="text-slate-400 text-xs">{deal.propertyName}</span></div>
+                    <div className="text-xs text-red-400">{Math.abs(daysUntil(deal.followUp?.nextFollowUp))}d overdue</div>
+                  </div>
+                  <Btn size="sm" variant="secondary" onClick={e=>{e.stopPropagation();onAIDraft(deal,client)}}><Ic.Sparkle /> Draft</Btn>
+                  <Btn size="sm" variant="success" onClick={e=>{e.stopPropagation();onMarkDone(deal.id)}}><Ic.Check /></Btn>
+                </div>
+              )
+            })}
+          </div>
+        )}
+        {/* Top Priority Deals */}
+        <div>
+          <div className="text-sm font-semibold text-slate-200 mb-3">Top Priority Deals</div>
+          {highScore.map(deal => {
+            const client = clients.find(c=>c.id===deal.clientId)
+            const score = calcScore(deal)
+            return (
+              <div key={deal.id} onClick={() => onDealClick(deal)}
+                className="flex items-center gap-3 p-3 bg-slate-800 hover:bg-slate-700 rounded-lg cursor-pointer mb-2 border border-slate-700">
+                <div className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold" style={{ background: score>=60?'#ef444422':score>=35?'#f59e0b22':'#22c55e22', color: score>=60?'#ef4444':score>=35?'#f59e0b':'#22c55e' }}>{score}</div>
+                <div className="flex-1">
+                  <div className="text-sm font-medium">{client?.company}</div>
+                  <div className="text-xs text-slate-400">{deal.propertyName} · {fmt.sf(deal.squareFeet)}</div>
+                </div>
+                <StagePill stageKey={deal.stage} size="xs" />
+                <PriorityPill level={deal.priority?.manual} />
+              </div>
+            )
+          })}
+        </div>
+        {/* Lease Alerts */}
+        {leaseAlerts.length > 0 && (
+          <div>
+            <div className="text-sm font-semibold text-amber-400 mb-3 flex items-center gap-2"><Ic.Warning /> Lease Option Alerts</div>
+            {leaseAlerts.map(deal => {
+              const client = clients.find(c=>c.id===deal.clientId)
+              const rofrDays = deal.leaseOptions?.rofr?.has ? daysUntil(deal.leaseOptions.rofr.expiry) : null
+              return (
+                <div key={deal.id} onClick={() => onDealClick(deal)}
+                  className="p-3 bg-amber-900/20 border border-amber-700/30 rounded-lg mb-2 cursor-pointer hover:bg-amber-900/30">
+                  <div className="text-sm font-medium">{client?.company} — {deal.propertyName}</div>
+                  {rofrDays !== null && rofrDays <= 180 && <div className="text-xs text-amber-400 mt-1">ROFR expires in {rofrDays}d · {fmt.date(deal.leaseOptions.rofr.expiry)}</div>}
+                  {deal.leaseOptions?.renewal?.has && <div className="text-xs text-blue-400 mt-1">Renewal option available · {deal.leaseOptions.renewal.terms}</div>}
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+// ─── SETTINGS VIEW ─────────────────────────────────────────────────────────────
+function SettingsView({ apiKey, setApiKey }) {
+  const [key, setKey] = React.useState(apiKey || '')
+  const [saved, setSaved] = React.useState(false)
+  const save = () => { setApiKey(key); setSaved(true); setTimeout(() => setSaved(false), 2000) }
+  return (
+    <div className="flex flex-col h-full">
+      <div className="px-6 py-4 border-b border-slate-800 flex-shrink-0">
+        <h1 className="text-xl font-bold">Settings</h1>
+      </div>
+      <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6 max-w-xl">
+        <div className="bg-slate-800 rounded-xl p-5 border border-slate-700">
+          <div className="text-sm font-semibold mb-1">AI Email Drafting</div>
+          <div className="text-xs text-slate-400 mb-4">Add your Claude API key to enable real AI-generated follow-up emails. Get one at console.anthropic.com.</div>
+          <Field label="Claude API Key">
+            <input type="password" value={key} onChange={e=>setKey(e.target.value)} placeholder="sk-ant-..." />
+          </Field>
+          <div className="mt-3">
+            <Btn onClick={save}>{saved ? <><Ic.Check /> Saved!</> : 'Save Key'}</Btn>
+          </div>
+        </div>
+        <div className="bg-slate-800 rounded-xl p-5 border border-slate-700">
+          <div className="text-sm font-semibold mb-1">Outlook Integration</div>
+          <div className="text-xs text-slate-400 mb-3">To connect Outlook for real email sending, you'll need a Microsoft Azure app registration. Steps:</div>
+          <ol className="text-xs text-slate-400 space-y-1.5 list-decimal list-inside">
+            <li>Go to portal.azure.com → App registrations → New registration</li>
+            <li>Name it "DealFlow CRM", set redirect URI to this app's URL</li>
+            <li>Add permissions: Mail.Send, Mail.ReadWrite, offline_access</li>
+            <li>Copy your Client ID and Client Secret</li>
+            <li>Contact Ryan to wire into the backend (V2 feature)</li>
+          </ol>
+          <div className="mt-3 text-xs text-slate-500">For now, "Open in Outlook" in the AI Draft modal opens your local Outlook client via mailto: link.</div>
+        </div>
+        <div className="bg-slate-800 rounded-xl p-5 border border-slate-700">
+          <div className="text-sm font-semibold mb-1">Data</div>
+          <div className="text-xs text-slate-400 mb-3">All data is stored locally in your browser. Export or clear below.</div>
+          <div className="flex gap-2">
+            <Btn size="sm" variant="secondary" onClick={() => {
+              const data = { clients: JSON.parse(localStorage.getItem('trcrm_clients')||'[]'), deals: JSON.parse(localStorage.getItem('trcrm_deals')||'[]') }
+              const blob = new Blob([JSON.stringify(data,null,2)], {type:'application/json'})
+              const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'dealflow-export.json'; a.click()
+            }}>Export Data</Btn>
+            <Btn size="sm" variant="danger" onClick={() => { if(confirm('Clear all data and reset to sample data?')) { localStorage.clear(); window.location.reload() } }}>Reset to Sample Data</Btn>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ─── APP ──────────────────────────────────────────────────────────────────────
+function App() {
+  const [clients, setClients] = useLocalStorage('trcrm_clients', SAMPLE_CLIENTS)
+  const [deals, setDeals] = useLocalStorage('trcrm_deals', SAMPLE_DEALS)
+  const [apiKey, setApiKey] = useLocalStorage('trcrm_apikey', '')
+  const [view, setView] = React.useState('dashboard')
+  const [selectedDeal, setSelectedDeal] = React.useState(null)
+  const [selectedClient, setSelectedClient] = React.useState(null)
+  const [showNewDeal, setShowNewDeal] = React.useState(false)
+  const [newDealClientId, setNewDealClientId] = React.useState(null)
+  const [showNewClient, setShowNewClient] = React.useState(false)
+  const [aiDraftDeal, setAiDraftDeal] = React.useState(null)
+  const [aiDraftClient, setAiDraftClient] = React.useState(null)
+  const { toasts, add: toast } = useToast()
+
+  const overdueCount = deals.filter(d => isOverdue(d) && d.followUp?.status === 'active').length
+
+  const saveDeal = d => {
+    setDeals(prev => prev.map(x => x.id === d.id ? d : x))
+    setSelectedDeal(null)
+    toast('Deal saved')
+  }
+  const deleteDeal = id => {
+    setDeals(prev => prev.filter(x => x.id !== id))
+    setSelectedDeal(null)
+    toast('Deal deleted', 'error')
+  }
+  const addDeal = d => {
+    setDeals(prev => [...prev, d])
+    setShowNewDeal(false)
+    toast('Deal created')
+  }
+  const saveClient = c => {
+    setClients(prev => prev.map(x => x.id === c.id ? c : x))
+    setSelectedClient(null)
+    toast('Client saved')
+  }
+  const addClient = c => {
+    setClients(prev => [...prev, c])
+    setShowNewClient(false)
+    toast('Client added')
+  }
+  const moveDeal = (dealId, newStage) => {
+    setDeals(prev => prev.map(d => d.id === dealId ? { ...d, stage: newStage } : d))
+    toast(`Moved to ${STAGE_MAP[newStage]?.label}`)
+  }
+  const markFollowUpDone = dealId => {
+    setDeals(prev => prev.map(d => {
+      if (d.id !== dealId) return d
+      const next = addDays(new Date().toISOString().slice(0,10), d.followUp?.cadenceDays || 7)
+      return { ...d, followUp: { ...d.followUp, lastFollowUp: new Date().toISOString().slice(0,10), nextFollowUp: next } }
+    }))
+    toast('Follow-up marked done')
+  }
+  const openAIDraft = (deal, client) => { setAiDraftDeal(deal); setAiDraftClient(client || clients.find(c=>c.id===deal.clientId)) }
+
+  return (
+    <div className="flex h-screen">
+      <Sidebar view={view} setView={setView} overdueCount={overdueCount} />
+      <main className="flex-1 overflow-hidden">
+        {view === 'dashboard' && <DashboardView deals={deals} clients={clients} onDealClick={setSelectedDeal} onAIDraft={openAIDraft} onMarkDone={markFollowUpDone} />}
+        {view === 'pipeline' && <KanbanView deals={deals} clients={clients} onDealClick={setSelectedDeal} onMoveDeal={moveDeal} onNewDeal={() => setShowNewDeal(true)} />}
+        {view === 'clients' && <ClientsView clients={clients} deals={deals} onClientClick={setSelectedClient} onNewClient={() => setShowNewClient(true)} />}
+        {view === 'followups' && <FollowUpsView deals={deals} clients={clients} onDealClick={setSelectedDeal} onAIDraft={openAIDraft} onMarkDone={markFollowUpDone} />}
+        {view === 'settings' && <SettingsView apiKey={apiKey} setApiKey={setApiKey} />}
+      </main>
+
+      {selectedDeal && <DealDetailModal deal={selectedDeal} client={clients.find(c=>c.id===selectedDeal.clientId)} clients={clients} onClose={()=>setSelectedDeal(null)} onSave={saveDeal} onDelete={deleteDeal} onAIDraft={openAIDraft} />}
+      {showNewDeal && <NewDealModal clients={clients} defaultClientId={newDealClientId} onClose={()=>{setShowNewDeal(false);setNewDealClientId(null)}} onSave={addDeal} />}
+      {selectedClient && <ClientDetailModal client={selectedClient} deals={deals} onClose={()=>setSelectedClient(null)} onSave={saveClient} onDealClick={d=>{setSelectedClient(null);setSelectedDeal(d)}} onNewDeal={cid=>{setSelectedClient(null);setNewDealClientId(cid);setShowNewDeal(true)}} />}
+      {showNewClient && <NewClientModal onClose={()=>setShowNewClient(false)} onSave={addClient} />}
+      {aiDraftDeal && <AIDraftModal deal={aiDraftDeal} client={aiDraftClient} apiKey={apiKey} onClose={()=>{setAiDraftDeal(null);setAiDraftClient(null)}} onCopy={()=>toast('Email copied to clipboard')} />}
+      <Toasts toasts={toasts} />
+    </div>
+  )
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />)
+  </script>
+</body>
+</html>
